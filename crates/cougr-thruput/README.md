@@ -41,6 +41,17 @@ Not mirrored, and why:
   This crate is the storage base those would sit on, kept small on
   purpose.
 
+### Soroban vs Thruput
+
+| | Soroban (`cougr-core`) | Thruput (`cougr-thruput`) |
+| --- | --- | --- |
+| Host access | `Env` passed into every call | No `Env`; methods run as an RV32 guest |
+| Component type id | `Symbol` | Fixed-size `u32` (`ThruputComponent::TYPE_ID`) |
+| Storage shape | `Map` values inside a `#[contracttype]` struct passed as a value | Typed storage fields declared on a `#[thruput_sdk::storage]` struct |
+| Entry lifetime | TTL; entries expire unless extended | No TTL; funded data stays until deleted |
+| Writes | Plain writes, one transaction at a time | Snapshot reads; `set_exclusive` for writes that must not commute, like id allocation |
+| Overflow checks | On in the release profile | Off in the generated release profile, so arithmetic on caller-influenced values is checked in code |
+
 ## The storage adapter
 
 `EntityStorage` provides `initialize`, `spawn`, `despawn`, `set`, `get`,
@@ -101,6 +112,27 @@ entity. `remove` and `despawn` delete their entries, which returns the
 deposit, and after `despawn` no component of the entity is readable.
 `set` on an entity that was never spawned or has been despawned fails
 with `EntityNotFound`.
+
+### Funding the deposit
+
+The deposit is locked from the contract's own free native-token
+balance, not paid by the caller. A write the contract cannot cover is
+excluded from the block, so an underfunded contract does not fail
+loudly; its spawns and sets simply do not land.
+
+Fund for the worst case at the caps you configure:
+`max_entities * max_components_per_entity` component entries of up to
+`MAX_COMPONENT_BYTES` (1024 bytes) each, plus one component record per
+entity, on top of whatever other storage the contract holds. Deleting
+entries with `remove` and `despawn` returns their deposit to the free
+balance.
+
+At deploy time, pass an explicit `--fund` amount above the deployment
+minimum (`thruput deploy --estimate` shows that minimum; on its own it
+leaves zero free balance for storage). After deploy, top the contract
+up with `thruput transfer` to the contract address, and check the free
+balance with `thruput balance`. The tests use
+`TestEnvironment::no_cost()`, so they do not exercise any of this.
 
 ## Pinned versions
 
